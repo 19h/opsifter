@@ -1,0 +1,23 @@
+[package]
+name = "opsifter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A multi-ISA Rust processor sifter using rax for x86-64 and AArch64 analysis"
+license-file = "sandsifter/LICENSE"
+publish = false
+
+[dependencies]
+libc = { version = "0.2", default-features = false }
+rax = { path = "vendor/rax", default-features = false }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"

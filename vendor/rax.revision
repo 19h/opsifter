@@ -1,0 +1,4 @@
+source=https://github.com/HexRaysSA/rax.git
+revision=aa4861ddfdea0f17ef406ca3731951c35c7f1738
+tree=5c8a387e0faa57210dcbaec94bbb72be12c084eb
+dependency=git-submodule
