@@ -1,3 +1,4 @@
 [submodule "rax"]
 	path = vendor/rax
 	url = https://github.com/HexRaysSA/rax.git
+	branch = master
