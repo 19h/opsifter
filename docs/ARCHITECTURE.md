@@ -7,6 +7,7 @@
 | `injector.c` synthesis | `instruction.rs`, `synth.rs`, `filter.rs` | Brute, random, tunnel, directed, byte ranges, prefix limits, duplicate-prefix control, blacklists, seed, core affinity, jobs, and initial range depth are implemented. Tunnel descent observes both length and signal changes. |
 | `injector.c` x86 execution | `executor/linux_x86_64.rs` | Native Linux/x86-64 signal/trap-flag execution with guard pages, dummy stack, alternate signal stack, FPU restore, flags restore, and process exclusivity. |
 | New AArch64 execution | `executor/linux_aarch64.rs` | Native Linux/AArch64 `ptrace` worker with hardware single step and register-state restoration. |
+| New macOS execution | `executor/macos_aarch64.rs` | Native Apple Silicon worker using `MAP_JIT`, Darwin `PT_STEP`, transferred Mach task control, general/NEON restoration, signal recovery, bounded branch targets, and stalled-worker replacement. |
 | Capstone decode in `injector.c`/`sifter.py` | `decode.rs` | Replaced exclusively by strict in-process `rax` SMIR lifting for x86-64 and AArch64. No alternate decoder is linked or spawned. |
 | `mutator.py` prototype | `evolution.rs` | Replaced by a deterministic steady-state quality-diversity genetic algorithm with hardware feedback, structured ISA mutations, adaptive operators, archive, duplicate control, and full checkpoints. |
 | `sifter.py` polling/logging | `scan.rs`, `record.rs` | Scan predicates, synchronous logs, low-memory mode, ticks, resume state, graceful interrupt, legacy raw records, and compatible text artifacts are implemented. |
@@ -94,7 +95,7 @@ construction.
 
 ## Parallelism
 
-Linux process workers receive contiguous partitions of width `W`:
+Linux and macOS process workers receive contiguous partitions of width `W`:
 
 ```text
 q = floor(W / J)
@@ -180,4 +181,6 @@ The port baseline is local sandsifter commit
 by the `vendor/rax` submodule gitlink, pinned to upstream commit
 `aa4861ddfdea0f17ef406ca3731951c35c7f1738`. `.gitmodules` stores the upstream
 URL; `vendor/rax.revision` stores the commit and Git tree for embedding in scan
-logs alongside the in-tree dependency path.
+logs alongside the in-tree dependency path. The macOS executor's control
+contract is derived from Apple's published XNU `ptrace`, ARM64 debug-state, and
+software-step exception implementations.

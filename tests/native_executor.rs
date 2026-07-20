@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
 use opsifter::{Instruction, NativeExecutor, Observation};
 use std::fs;
@@ -28,6 +28,7 @@ fn enforces_process_global_exclusivity_and_releases_on_drop() {
 
 #[test]
 fn parallel_scan_interrupts_finalize_without_orphaned_parts() {
+    let _guard = TEST_LOCK.lock().unwrap();
     let architecture = if cfg!(target_arch = "aarch64") {
         "aarch64"
     } else {
@@ -179,6 +180,63 @@ mod aarch64 {
         let breakpoint = execute("000020d4"); // brk #0
         assert_eq!(breakpoint.length, 4);
         assert_eq!(breakpoint.signal, libc::SIGTRAP);
+    }
+
+    #[test]
+    fn reports_data_abort_address_and_survives_alternating_faults() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let load_null: Instruction = "000040f9".parse().unwrap(); // ldr x0, [x0]
+        let nop: Instruction = "1f2003d5".parse().unwrap();
+        let mut executor = NativeExecutor::new(false, true).unwrap();
+
+        for iteration in 0..256 {
+            let observation = executor
+                .execute(if iteration % 2 == 0 { &load_null } else { &nop })
+                .unwrap();
+            if iteration % 2 == 0 {
+                assert!(
+                    matches!(observation.signal, libc::SIGSEGV | libc::SIGBUS),
+                    "iteration {iteration}: {observation:?}"
+                );
+                assert_eq!(observation.fault_address, 0);
+            } else {
+                assert_eq!(
+                    observation.signal,
+                    libc::SIGTRAP,
+                    "iteration {iteration}: {observation:?}"
+                );
+                assert_eq!(observation.fault_address, u64::MAX);
+            }
+        }
+    }
+
+    #[test]
+    fn single_steps_control_flow_after_repeated_faults() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let load_null: Instruction = "000040f9".parse().unwrap(); // ldr x0, [x0]
+        let branches = [
+            "00000014".parse::<Instruction>().unwrap(), // b .
+            "ffffff15".parse().unwrap(),                // b .+(128 MiB - 4)
+            "00000016".parse().unwrap(),                // b .-128 MiB
+            "00001fd6".parse().unwrap(),                // br x0; x0 is zero
+        ];
+        let mut executor = NativeExecutor::new(false, true).unwrap();
+
+        for iteration in 0..256 {
+            let fault = executor.execute(&load_null).unwrap();
+            assert!(
+                matches!(fault.signal, libc::SIGSEGV | libc::SIGBUS),
+                "iteration {iteration}: {fault:?}"
+            );
+            let branch = executor
+                .execute(&branches[iteration % branches.len()])
+                .unwrap();
+            assert_eq!(
+                branch.signal,
+                libc::SIGTRAP,
+                "iteration {iteration}: {branch:?}"
+            );
+        }
     }
 
     #[test]

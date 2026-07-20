@@ -1,8 +1,9 @@
 //! Core library for `opsifter`, a Rust port of sandsifter.
 //!
 //! The portable synthesis, filtering, decoding, protocol, and summarization
-//! layers are separated from the Linux x86-64 and `AArch64` native execution
-//! backends. This keeps search algorithms deterministic and host-independent.
+//! layers are separated from the Linux/x86-64, Linux/AArch64, and
+//! macOS/AArch64 native execution backends. This keeps search algorithms
+//! deterministic and host-independent.
 
 pub mod decode;
 pub mod evolution;

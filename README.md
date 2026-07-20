@@ -5,8 +5,9 @@
 It systematically generates native instructions, executes them one at a time,
 and compares the hardware result with the strict semantic-lifting result from a
 pinned [Hex-Rays rax](https://github.com/HexRaysSA/rax) Git submodule. The
-scanner supports Linux/x86-64 and Linux/AArch64 hosts. Decode, generation, log
-parsing, and summarization also build on non-Linux development hosts.
+scanner supports native execution on Linux/x86-64, Linux/AArch64, and Apple
+Silicon macOS hosts. Decode, generation, log parsing, and summarization also
+build on other development hosts.
 
 The port retains the original scan predicates, search families, prefix and
 opcode filters, text-log shape, progress persistence, process parallelism, and
@@ -54,7 +55,7 @@ cargo run --release -- generate \
   --arch aarch64 --mode driven --seed 1 --count 32
 ```
 
-Run a bounded native scan on a matching Linux host:
+Run a bounded native scan on a matching native host:
 
 ```sh
 cargo run --release -- scan \
@@ -125,12 +126,14 @@ semantic coverage as well as any genuinely undocumented hardware behavior.
 ## Parallel scans and persistence
 
 `--jobs N` partitions the configured interval into exact, disjoint,
-approximately equal subranges and runs one native executor per Linux process.
-The global `--limit` is divided so worker limits sum exactly to the requested
-count. The parent merges worker artifacts into one log. Progress, tick, and
-evolution paths receive `.job-N` suffixes where per-worker state is required.
+approximately equal subranges and runs one native executor per Linux or macOS
+process. The global `--limit` is divided so worker limits sum exactly to the
+requested count. The parent merges worker artifacts into one log. Progress,
+tick, and evolution paths receive `.job-N` suffixes where per-worker state is
+required.
 `--range-bytes N` preserves the initial tunnel-depth metadata on each partition
-start. `--core N` applies Linux CPU affinity before executor creation.
+start. `--core N` applies Linux CPU affinity before executor creation and is
+not available on macOS.
 
 Interactive mode and directed standard input require `--jobs 1`.
 
@@ -156,17 +159,25 @@ recognition and length but no formatted decoded instruction, so x86-64 rows use
 ## Execution model
 
 Native scanning executes generated machine code. The x86-64 executor uses an
-in-process signal and trap-flag trampoline. The AArch64 executor uses a
-persistent traced child, `PTRACE_SINGLESTEP`, and restoration of general,
-floating-point, and discoverable architectural extension register sets.
-Built-in filters exclude instruction families that invalidate synchronous
-recovery or persist known host state, but they do not constitute process or
-kernel isolation. See [`docs/EXECUTION.md`](docs/EXECUTION.md) for exact state,
-signal, memory, and failure boundaries.
+in-process signal and trap-flag trampoline. Both AArch64 executors use a
+persistent traced child. Linux uses `PTRACE_SINGLESTEP` and discoverable regset
+restoration; macOS uses Darwin `PT_STEP`, Mach thread state, a `MAP_JIT` packet,
+and child signal recovery. Built-in filters exclude instruction families that
+invalidate synchronous recovery or persist known host state, but they do not
+constitute process or kernel isolation. See
+[`docs/EXECUTION.md`](docs/EXECUTION.md) for exact state, signal, memory, and
+failure boundaries.
 
 ## Compatibility boundaries
 
-- Native execution is implemented for Linux/x86-64 and Linux/AArch64.
+- Native execution is implemented for Linux/x86-64, Linux/AArch64, and
+  macOS/AArch64. Intel macOS builds retain the portable commands but return
+  `UnsupportedPlatform` for native execution.
+- The macOS executor requires `MAP_JIT`. A hardened-runtime binary therefore
+  needs Apple's
+  [`com.apple.security.cs.allow-jit`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit)
+  entitlement; an unsigned development build uses the normal command-line JIT
+  policy.
 - The `x86` parser value exists for legacy log interpretation, but native
   32-bit x86 execution and strict decoding are rejected because the selected
   public `rax` path used here is x86-64-specific.
@@ -194,10 +205,11 @@ cargo test --all-targets
 ```
 
 Native executor tests are target-gated and therefore execute only on matching
-Linux/x86-64 or Linux/AArch64 hosts. `tests/native_executor.rs` verifies
-successful single-step execution, illegal-instruction recovery, repeated
-execution, and process exclusivity. CLI smoke tests additionally cover bounded
-single-worker, multi-worker, interrupt, checkpoint, and pseudo-terminal flows.
+Linux/x86-64, Linux/AArch64, or macOS/AArch64 hosts.
+`tests/native_executor.rs` verifies successful single-step execution,
+illegal-instruction recovery, repeated execution, and process exclusivity. CLI
+smoke tests additionally cover bounded single-worker, multi-worker, interrupt,
+checkpoint, and pseudo-terminal flows.
 
 ## Provenance
 
@@ -214,3 +226,7 @@ single-worker, multi-worker, interrupt, checkpoint, and pseudo-terminal flows.
   interfaces and the Linux kernel AArch64
   [SVE](https://docs.kernel.org/arch/arm64/sve.html) and
   [SME](https://docs.kernel.org/arch/arm64/sme.html) register-state ABIs.
+- The macOS/AArch64 executor follows Apple's XNU implementations of Darwin
+  [`ptrace`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/mach_process.c),
+  [AArch64 single-step state](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/arm64/bsd_arm64.c),
+  and [software-step exception handling](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/arm64/sleh.c).

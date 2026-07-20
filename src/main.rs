@@ -3,9 +3,9 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -17,7 +17,7 @@ use opsifter::{
 };
 
 const MAX_PARALLEL_JOBS: usize = 256;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 static PARALLEL_INTERRUPT: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
@@ -528,7 +528,7 @@ fn scan_command(mut args: Args) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[allow(clippy::too_many_lines)]
 fn run_parallel_scan(
     config: &ScanConfig,
@@ -615,9 +615,25 @@ fn run_parallel_scan(
     }
 
     let mut failed = None;
+    let mut interrupt_forwarded = false;
     for (index, pid) in children.iter().copied().enumerate() {
         let mut status = 0;
         loop {
+            // A group-directed SIGINT can interrupt Darwin's wait for a
+            // ptraced grandchild after that stop has become pending. A second,
+            // process-directed delivery makes waitpid report the stop. Keep
+            // Linux's established group-only behavior unchanged.
+            if cfg!(target_os = "macos")
+                && PARALLEL_INTERRUPT.load(Ordering::Acquire)
+                && !interrupt_forwarded
+            {
+                for &child_pid in &children {
+                    unsafe {
+                        libc::kill(child_pid, libc::SIGINT);
+                    }
+                }
+                interrupt_forwarded = true;
+            }
             let result = unsafe { libc::waitpid(pid, &raw mut status, 0) };
             if result == pid {
                 break;
@@ -682,16 +698,16 @@ fn run_parallel_scan(
     Ok(aggregate)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn run_parallel_scan(
     _config: &ScanConfig,
     _requested_jobs: usize,
     _progress: &mut dyn Write,
 ) -> Result<opsifter::ScanStats, String> {
-    Err("parallel native scans require Linux".to_owned())
+    Err("parallel native scans require Linux or macOS".to_owned())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn partition_range(
     range: InstructionRange,
     architecture: Architecture,
@@ -714,21 +730,21 @@ fn partition_range(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn indexed_path(path: &Path, index: usize) -> PathBuf {
     let mut value = path.as_os_str().to_os_string();
     value.push(format!(".job-{index}"));
     PathBuf::from(value)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn temporary_job_path(path: &Path, parent_pid: libc::pid_t, index: usize) -> PathBuf {
     let mut value = path.as_os_str().to_os_string();
     value.push(format!(".part-{parent_pid}-{index}"));
     PathBuf::from(value)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn terminate_children(children: &[libc::pid_t]) {
     for &pid in children {
         unsafe {
@@ -742,7 +758,7 @@ fn terminate_children(children: &[libc::pid_t]) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn read_job_log(path: &Path) -> Result<(String, opsifter::ScanStats), String> {
     let contents = fs::read_to_string(path)
         .map_err(|error| format!("failed reading {}: {error}", path.display()))?;
@@ -796,7 +812,7 @@ fn read_job_log(path: &Path) -> Result<(String, opsifter::ScanStats), String> {
     Ok((contents, stats))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn merge_job_logs(
     destination: &Path,
     parts: &[String],
@@ -838,12 +854,12 @@ fn merge_job_logs(
         .map_err(|error| format!("failed flushing {}: {error}", destination.display()))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct ParallelInterruptGuard {
     previous: libc::sigaction,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl ParallelInterruptGuard {
     fn install() -> Result<Self, String> {
         let mut action = unsafe { std::mem::zeroed::<libc::sigaction>() };
@@ -863,7 +879,7 @@ impl ParallelInterruptGuard {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Drop for ParallelInterruptGuard {
     fn drop(&mut self) {
         unsafe {
@@ -872,7 +888,7 @@ impl Drop for ParallelInterruptGuard {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 extern "C" fn parallel_interrupt_handler(_signal: libc::c_int) {
     PARALLEL_INTERRUPT.store(true, Ordering::Release);
 }
@@ -1050,12 +1066,12 @@ usage: opsifter COMMAND [OPTIONS]
 commands:
   decode      classify one instruction with the pinned rax submodule
   generate    preview brute, random, tunnel, or driven synthesis
-  inject      execute one filtered instruction on native Linux hardware
+  inject      execute one filtered instruction on supported native hardware
   scan        run a hardware/rax differential instruction-space scan
   summarize   condense and report a sandsifter-compatible log
   help        show this help
 
-Native scanning supports Linux/x86-64 and Linux/AArch64."
+Native scanning supports Linux/x86-64, Linux/AArch64, and macOS/AArch64."
     );
 }
 
@@ -1151,7 +1167,7 @@ mod tests {
         assert_eq!(parse_u64("0x10", "seed").unwrap(), 16);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn parallel_partitions_are_exact_contiguous_and_preserve_depth() {
         let architecture = Architecture::Aarch64;
@@ -1180,7 +1196,7 @@ mod tests {
         assert!(parts.iter().all(|part| part.start.specified_len() == 2));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn parallel_partitions_cover_ranges_smaller_than_the_requested_job_count() {
         let architecture = Architecture::Aarch64;

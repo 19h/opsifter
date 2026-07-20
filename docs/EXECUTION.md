@@ -2,10 +2,10 @@
 
 ## Scope
 
-Native execution is compiled only for Linux/x86-64 and Linux/AArch64. Other
-targets expose the portable decode, generation, record, and summary layers, but
-executor construction returns `UnsupportedPlatform`. A scan also rejects an ISA
-that differs from the build host.
+Native execution is compiled for Linux/x86-64, Linux/AArch64, and
+macOS/AArch64. Other targets expose the portable decode, generation, record,
+and summary layers, but executor construction returns `UnsupportedPlatform`. A
+scan also rejects an ISA that differs from the build host.
 
 Generated instructions execute with the scanner user's process credentials.
 Candidate filters reduce known loss-of-control and persistent-state cases; they
@@ -42,7 +42,7 @@ non-executable successor page cannot be relied upon. `--allow-null` requests an
 exact `MAP_FIXED` page at address zero and fails explicitly if Linux policy
 denies it.
 
-## AArch64 backend
+## Linux/AArch64 backend
 
 The AArch64 backend confines each candidate to a persistent child process. The
 parent creates a shared executable packet page, a guarded dummy stack, and a
@@ -80,13 +80,72 @@ On shutdown or parent error, the traced worker is killed and reaped. Scanner
 feedback. Ptrace stops caused by scanner-control interrupts are suppressed
 while waiting for the semantic candidate stop.
 
+## macOS/AArch64 backend
+
+The macOS backend also confines candidates to a persistent traced child, but
+uses Darwin `PT_STEP` and Mach thread-state APIs. During `fork`, the parent
+temporarily installs a private Mach receive right as the bootstrap special port.
+The child transfers its task control port over that channel; the original
+bootstrap port is then restored in both processes. This avoids `task_for_pid`
+policy while transferring only the child-owned right.
+
+The child allocates:
+
+- one lazy, zero-filled `MAP_JIT` region of 256 MiB plus one host page, with the
+  candidate page centered 128 MiB from its lower edge;
+- a candidate page prefilled with `BRK #0` except for the current four-byte
+  instruction;
+- three stack pages, with only the middle page readable/writable;
+- a 64 KiB alternate signal stack;
+- an optional exact page at virtual address zero.
+
+The 256 MiB virtual reservation covers the complete signed ±128 MiB reach of an
+AArch64 immediate branch. Untouched pages remain demand-zero, so a stale
+single-step that follows a direct branch reaches `UDF #0`; fall-through and
+page-local branches reach `BRK #0`. Indirect branch registers and `x30` begin at
+zero. The mapping is a virtual-address reservation; untouched pages do not
+consume equivalent resident memory.
+
+For each candidate, the parent:
+
+1. sends four bytes to the child, which toggles per-thread JIT write protection,
+   updates the packet, invalidates its instruction cache, zeros the dummy stack,
+   and raises a distinct ready signal;
+2. snapshots Mach `ARM_THREAD_STATE64` and `ARM_NEON_STATE64`;
+3. zeros `x0..x30`, installs the guarded stack pointer and packet PC, and issues
+   Darwin `PT_STEP`;
+4. reads the stopped general and debug states, clears `MDSCR_EL1.SS`, and
+   restores the baseline general and NEON states before signal delivery;
+5. delivers the observed fault/trap to an alternate-stack handler, which reports
+   `si_code` and any `SIGSEGV`/`SIGBUS` fault address through a pipe;
+6. suppresses deferred tracer-control stops and leaves the worker at a distinct
+   recovery boundary.
+
+An assembly signal trampoline restores `TPIDR_EL0` before entering libc/Rust
+handler code. This covers candidates that write the thread pointer even though
+such encodings are normally rejected by the filter.
+
+Darwin can expose an armed `MDSCR_EL1.SS` without reporting the expected
+software-step stop. A stop at a PC other than the packet while that bit remains
+armed is therefore classified as completion of the candidate, not as the
+guard instruction's fault. A 50 ms tracer watchdog handles a self-branch or
+other non-progressing target. All stop waits have a 250 ms observation deadline;
+an unobservable ptrace phase causes Mach task termination, bounded reaping,
+worker reinitialization, and one retry of the same candidate.
+
+`MAP_JIT` is required. Hardened-runtime distributions require Apple's
+[`com.apple.security.cs.allow-jit`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit)
+entitlement. Exact address-zero mappings remain subject to macOS virtual-memory
+policy and normally fail without a policy that explicitly permits them.
+
 ## CPU affinity and process workers
 
-`--core N` calls `sched_setaffinity(2)` before executor construction, so an
-AArch64 child inherits the mask and an x86-64 in-process executor uses the same
-thread affinity. With `--jobs`, each forked scanner applies its configured mask.
-Specifying one identical core for multiple jobs serializes them at the scheduler
-level; omitting the option leaves placement to Linux.
+On Linux, `--core N` calls `sched_setaffinity(2)` before executor construction,
+so an AArch64 child inherits the mask and an x86-64 in-process executor uses the
+same thread affinity. With `--jobs`, each forked Linux scanner applies its
+configured mask. Specifying one identical core for multiple jobs serializes
+them at the scheduler level. CPU affinity is rejected on macOS; `--jobs` itself
+is supported on both Linux and macOS.
 
 ## Signal and terminal lifecycle
 
@@ -117,9 +176,14 @@ Relevant residual cases include:
   the static blacklist;
 - cache, predictor, performance-monitoring, timing, and other microarchitectural
   effects on both ISAs;
-- Linux kernel or hypervisor defects reached by architecturally unprivileged
+- kernel or hypervisor defects reached by architecturally unprivileged
   instructions;
 - AArch64 register sets introduced after the compiled note inventory;
+- macOS architectural state outside the exposed general and NEON Mach flavors;
+- a 256 MiB virtual-address reservation per macOS executor worker;
+- transient replacement of the macOS process bootstrap special port while the
+  executor child is forked, which can overlap unrelated bootstrap/XPC activity
+  from concurrent threads in the same scanner process;
 - persistent external effects not represented in architectural register state.
 
 The x86-64 backend has the higher process-integrity impact because the candidate

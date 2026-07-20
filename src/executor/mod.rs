@@ -1,13 +1,19 @@
 use std::fmt;
 
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 )))]
 use crate::instruction::Instruction;
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 )))]
 use crate::record::Observation;
 
@@ -23,15 +29,27 @@ mod linux_aarch64;
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub use linux_aarch64::NativeExecutor;
 
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod macos_aarch64;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use macos_aarch64::NativeExecutor;
+
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 )))]
 pub struct NativeExecutor;
 
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 )))]
 impl NativeExecutor {
     /// Reports that native injection is unavailable on this build target.
@@ -81,15 +99,15 @@ impl fmt::Display for ExecuteError {
                 architecture,
             } => write!(
                 formatter,
-                "native instruction injection requires Linux/x86-64 or Linux/AArch64; this build targets {operating_system}/{architecture}"
+                "native instruction injection requires Linux/x86-64, Linux/AArch64, or macOS/AArch64; this build targets {operating_system}/{architecture}"
             ),
             Self::AlreadyActive => formatter.write_str(
-                "a native executor is already active in this process (signal handlers are process-global)",
+                "a native executor is already active in this process (executor control state is process-global)",
             ),
             Self::System { operation, source } => write!(formatter, "{operation} failed: {source}"),
             Self::NullMappingDenied(source) => write!(
                 formatter,
-                "mapping virtual address 0 failed ({source}); null access generally requires root and vm.mmap_min_addr=0"
+                "mapping virtual address 0 failed ({source}); null access requires OS policy and privileges permitting an exact address-zero mapping"
             ),
         }
     }
