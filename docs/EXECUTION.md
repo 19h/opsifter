@@ -135,8 +135,12 @@ worker reinitialization, and one retry of the same candidate.
 
 `MAP_JIT` is required. Hardened-runtime distributions require Apple's
 [`com.apple.security.cs.allow-jit`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit)
-entitlement. Exact address-zero mappings remain subject to macOS virtual-memory
-policy and normally fail without a policy that explicitly permits them.
+entitlement. For local ad-hoc signing,
+`scripts/macos-adhoc-sign-jit.sh <binary>` replaces any existing signature,
+enables the hardened-runtime flag, embeds only that JIT entitlement, and
+verifies the result. Exact address-zero mappings remain subject to macOS
+virtual-memory policy and normally fail without a policy that explicitly
+permits them.
 
 ## CPU affinity and process workers
 

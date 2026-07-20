@@ -35,6 +35,17 @@ git submodule update --init --recursive
 cargo build --release
 ```
 
+On macOS, replace the release binary's existing signature with an ad-hoc
+signature carrying the hardened-runtime JIT entitlement:
+
+```sh
+./scripts/macos-adhoc-sign-jit.sh target/release/opsifter
+```
+
+The helper enables the hardened-runtime signature flag, embeds
+`com.apple.security.cs.allow-jit=true`, and verifies the resulting signature
+and entitlement. It requires macOS and Apple's `/usr/bin/codesign` tool.
+
 The crate declares two direct dependencies: `libc` and `rax`. `rax` is built
 with its default Cargo features disabled; no alternate x86 decoder such as
 iced-x86, Capstone, or `ndisasm` is used.
@@ -176,8 +187,9 @@ failure boundaries.
 - The macOS executor requires `MAP_JIT`. A hardened-runtime binary therefore
   needs Apple's
   [`com.apple.security.cs.allow-jit`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit)
-  entitlement; an unsigned development build uses the normal command-line JIT
-  policy.
+  entitlement. `scripts/macos-adhoc-sign-jit.sh` applies and verifies an ad-hoc
+  hardened-runtime signature containing that entitlement; an unsigned
+  development build uses the normal command-line JIT policy.
 - The `x86` parser value exists for legacy log interpretation, but native
   32-bit x86 execution and strict decoding are rejected because the selected
   public `rax` path used here is x86-64-specific.
